@@ -1191,6 +1191,46 @@ function initCartPage() {
   renderCart();
 }
 
+function openRazorpayDemoPayment(amount, method, onSuccess) {
+  const existing = document.getElementById('razorpay-demo-modal');
+  existing?.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'razorpay-demo-modal';
+  overlay.innerHTML = `
+    <div style="position: fixed; inset: 0; z-index: 10000; background: rgba(30, 20, 45, 0.72); display: flex; align-items: center; justify-content: center; padding: 20px;">
+      <div style="width: min(420px, 100%); background: #fff; border-radius: 16px; box-shadow: 0 24px 80px rgba(0,0,0,.35); overflow: hidden;">
+        <div style="background: #1f6fe5; color: #fff; padding: 18px 22px; display: flex; justify-content: space-between; align-items: center;">
+          <strong>Razorpay <span style="opacity:.75; font-size:11px;">TEST MODE</span></strong>
+          <button type="button" id="demo-payment-close" aria-label="Close" style="border:0; background:transparent; color:#fff; font-size:24px; cursor:pointer;">&times;</button>
+        </div>
+        <div style="padding: 24px;">
+          <div style="color: #666; font-size: 12px; text-transform: uppercase; font-weight: 800;">Paying Arpin Vibe</div>
+          <div style="font-size: 30px; font-weight: 900; color: var(--primary-color); margin: 6px 0 18px;">${formatRupee(amount)}</div>
+          <div style="background:#f5f7fb; border-radius:10px; padding:14px; margin-bottom:18px;">
+            <div style="font-size:13px; color:#555;">Payment method</div>
+            <strong style="display:block; margin-top:4px;">${method === 'upi' ? 'UPI' : 'Credit / Debit Card'}</strong>
+          </div>
+          <p style="font-size:12px; color:#777; margin-bottom:16px;">This is a demo checkout. No real money will be charged.</p>
+          <button type="button" id="demo-payment-confirm" class="btn btn-yellow btn-block" style="width:100%; padding:13px;">PAY ${formatRupee(amount)} (TEST)</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  document.getElementById('demo-payment-close')?.addEventListener('click', () => overlay.remove());
+  document.getElementById('demo-payment-confirm')?.addEventListener('click', () => {
+    const button = document.getElementById('demo-payment-confirm');
+    button.disabled = true;
+    button.textContent = 'Processing...';
+    setTimeout(() => {
+      overlay.remove();
+      onSuccess();
+    }, 700);
+  });
+}
+
 function initCheckoutPage() {
   const summaryBox = document.getElementById('checkout-summary');
   if (!summaryBox) return;
@@ -1210,15 +1250,39 @@ function initCheckoutPage() {
     <div class="summary-row summary-total"><span>Total</span><span style="color: var(--primary-color);">${formatRupee(total)}</span></div>
   `;
 
-  document.getElementById('checkout-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (state.cart.length === 0) return;
+  const form = document.getElementById('checkout-form');
+  const upiFields = document.getElementById('upi-payment-fields');
+  const cardFields = document.getElementById('card-payment-fields');
 
+  form?.querySelectorAll('input[name="payment"]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+      if (upiFields) upiFields.style.display = radio.value === 'upi' && radio.checked ? 'block' : 'none';
+      if (cardFields) cardFields.style.display = radio.value === 'card' && radio.checked ? 'block' : 'none';
+    });
+  });
+
+  const placeOrder = (paymentMethod, paymentStatus, transactionId) => {
+    const inputs = form.querySelectorAll('.form-input');
     const newOrder = {
       id: `ARP-${Math.floor(10000 + Math.random() * 90000)}`,
       date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-      total: total,
+      total,
       status: "Processing",
+      courier: "Arpin Express",
+      trackingNumber: `AV${Date.now().toString().slice(-10)}`,
+      estimatedDelivery: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      statusHistory: [{ status: 'Processing', at: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) }],
+      paymentMethod,
+      paymentStatus,
+      transactionId,
+      shippingAddress: {
+        name: inputs[0]?.value?.trim(),
+        phone: inputs[1]?.value?.trim(),
+        address: inputs[2]?.value?.trim(),
+        city: inputs[3]?.value?.trim(),
+        state: inputs[4]?.value?.trim(),
+        pincode: inputs[5]?.value?.trim()
+      },
       items: state.cart.map(i => ({ title: i.title, qty: i.qty, price: i.price, size: i.size, image: i.image }))
     };
 
@@ -1229,6 +1293,40 @@ function initCheckoutPage() {
 
     showToast("Order placed successfully! Redirecting to orders...", "success");
     setTimeout(() => window.location.href = 'orders.html', 1500);
+  };
+
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (state.cart.length === 0) return;
+
+    const method = form.querySelector('input[name="payment"]:checked')?.value || 'cod';
+    if (method === 'cod') {
+      placeOrder('COD', 'Pending', 'CASH-ON-DELIVERY');
+      return;
+    }
+
+    if (method === 'upi') {
+      const upiId = document.getElementById('upi-id')?.value.trim();
+      if (!upiId || !/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(upiId)) {
+        showToast('Enter a valid UPI ID, for example name@upi', 'error');
+        document.getElementById('upi-id')?.focus();
+        return;
+      }
+    }
+
+    if (method === 'card') {
+      const cardNumber = document.getElementById('card-number')?.value.replace(/\s/g, '');
+      const expiry = document.getElementById('card-expiry')?.value.trim();
+      if (!/^\d{16}$/.test(cardNumber || '') || !/^(0[1-9]|1[0-2])\/\d{2}$/.test(expiry || '')) {
+        showToast('Enter test card details: 16-digit number and MM/YY', 'error');
+        return;
+      }
+    }
+
+    openRazorpayDemoPayment(total, method, () => {
+      const transactionId = `rzp_demo_${Date.now().toString().slice(-10)}`;
+      placeOrder(method === 'upi' ? 'UPI' : 'Card', 'Paid', transactionId);
+    });
   });
 }
 
@@ -1251,33 +1349,64 @@ function initWishlistPage() {
   container.innerHTML = items.map(createProductCardHTML).join('');
 }
 
+function getTrackingTimeline(order) {
+  if (Array.isArray(order.statusHistory) && order.statusHistory.length) return order.statusHistory;
+  return [
+    { status: 'Processing', at: order.date || 'Order confirmed' },
+    ...(order.status === 'Shipped' || order.status === 'Delivered' ? [{ status: 'Shipped', at: 'Shipment dispatched' }] : []),
+    ...(order.status === 'Delivered' ? [{ status: 'Delivered', at: 'Package delivered' }] : [])
+  ];
+}
+
+window.toggleOrderTracking = (orderId) => {
+  const panel = document.getElementById(`tracking-${orderId}`);
+  if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+};
+
 function initOrdersPage() {
   const container = document.getElementById('orders-list-container');
   if (!container) return;
 
-  container.innerHTML = state.orders.map(o => `
-    <div style="background: #FFFFFF; border-radius: var(--radius-md); border: 1px solid var(--border-color); padding: 20px; margin-bottom: 20px;">
-      <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; margin-bottom: 14px;">
-        <div><strong>Order #${o.id}</strong> <span style="font-size: 12px; color: var(--text-muted);">(${o.date})</span></div>
-        <span style="background: #ECFDF5; color: #059669; font-size: 11px; font-weight: 900; padding: 4px 10px; border-radius: 99px;">🟢 ${o.status}</span>
+  container.innerHTML = state.orders.map(o => {
+    const timeline = getTrackingTimeline(o);
+    const delivered = o.status === 'Delivered';
+    const timelineHtml = timeline.map((step, index) => `
+      <div style="display:flex; gap:12px; min-height:48px;">
+        <div style="display:flex; flex-direction:column; align-items:center;">
+          <span style="width:14px;height:14px;border-radius:50%;background:${index === timeline.length - 1 ? 'var(--accent-color)' : '#22c55e'};border:3px solid ${index === timeline.length - 1 ? '#fff7d6' : '#dcfce7'};"></span>
+          ${index < timeline.length - 1 ? '<span style="width:2px;flex:1;background:#bbf7d0;"></span>' : ''}
+        </div>
+        <div style="padding-bottom:16px;"><strong style="font-size:13px;">${step.status}</strong><div style="font-size:11px;color:var(--text-muted);">${step.at}</div></div>
       </div>
-      <div style="display: flex; flex-direction: column; gap: 10px;">
-        ${o.items.map(i => `
-          <div style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <img src="${i.image}" alt="thumb" style="width: 40px; height: 40px; border-radius: 6px; object-fit: cover;">
-              <span>${i.title} (${i.size || 'L'}) x${i.qty}</span>
+    `).join('');
+
+    return `
+      <div style="background:#FFFFFF;border-radius:var(--radius-md);border:1px solid var(--border-color);padding:20px;margin-bottom:20px;">
+        <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--border-color);padding-bottom:12px;margin-bottom:14px;">
+          <div><strong>Order #${o.id}</strong> <span style="font-size:12px;color:var(--text-muted);">(${o.date})</span></div>
+          <span style="background:${delivered ? '#ECFDF5' : '#FFF7D6'};color:${delivered ? '#059669' : '#9A6700'};font-size:11px;font-weight:900;padding:4px 10px;border-radius:99px;">${delivered ? '✓' : '●'} ${o.status}</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${o.items.map(i => `
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;">
+              <div style="display:flex;align-items:center;gap:10px;"><img src="${i.image}" alt="thumb" style="width:40px;height:40px;border-radius:6px;object-fit:cover;"><span>${i.title} (${i.size || 'L'}) x${i.qty}</span></div>
+              <strong>${formatRupee(i.price * i.qty)}</strong>
             </div>
-            <strong>${formatRupee(i.price * i.qty)}</strong>
-          </div>
-        `).join('')}
+          `).join('')}
+        </div>
+        <div style="margin-top:14px;padding:12px;border-radius:10px;background:#f8f7fc;display:flex;gap:24px;flex-wrap:wrap;">
+          <div><small style="color:var(--text-muted);">Courier</small><strong style="display:block;font-size:12px;">${o.courier || 'Awaiting dispatch'}</strong></div>
+          <div><small style="color:var(--text-muted);">Tracking number</small><strong style="display:block;font-size:12px;">${o.trackingNumber || 'Not assigned'}</strong></div>
+          <div><small style="color:var(--text-muted);">Estimated delivery</small><strong style="display:block;font-size:12px;">${o.estimatedDelivery || 'To be updated'}</strong></div>
+        </div>
+        <div id="tracking-${o.id}" style="display:none;margin-top:14px;padding:16px 16px 4px;border:1px solid var(--border-color);border-radius:10px;">${timelineHtml}</div>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;">
+          <div><span style="font-size:16px;font-weight:900;color:var(--primary-color);">Total: ${formatRupee(o.total)}</span><span style="display:block;font-size:11px;color:var(--text-muted);margin-top:4px;">${o.paymentMethod || 'COD'} · ${o.paymentStatus || 'Pending'}${o.transactionId ? ` · ${o.transactionId}` : ''}</span></div>
+          <button type="button" class="btn btn-sm btn-outline-purple" onclick="toggleOrderTracking('${o.id}')">Track Package</button>
+        </div>
       </div>
-      <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-size: 16px; font-weight: 900; color: var(--primary-color);">Total: ${formatRupee(o.total)}</span>
-        <button class="btn btn-sm btn-outline-purple" onclick="showToast('Package tracking: Out for delivery via BlueDart', 'info')">Track Package</button>
-      </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 function initAdminPage() {
@@ -1309,8 +1438,8 @@ function initAdminPage() {
       ordersTable.innerHTML = state.orders.slice(0, 8).map(o => `
         <tr>
           <td>${o.id}</td><td>Creative Member</td><td>${o.date}</td>
-          <td class="admin-money">${formatRupee(o.total)}</td><td><span class="admin-status paid">Paid</span></td>
-          <td><select class="admin-status-select" data-order-id="${o.id}"><option ${o.status === 'Processing' ? 'selected' : ''}>Processing</option><option ${o.status === 'Shipped' ? 'selected' : ''}>Shipped</option><option ${o.status === 'Delivered' ? 'selected' : ''}>Delivered</option></select></td>
+          <td class="admin-money">${formatRupee(o.total)}</td><td><span class="admin-status paid">${o.paymentStatus || 'Pending'}</span><div style="font-size:10px;color:#64748b;margin-top:4px;">${o.paymentMethod || 'COD'}</div></td>
+          <td><select class="admin-status-select" data-order-id="${o.id}"><option ${o.status === 'Processing' ? 'selected' : ''}>Processing</option><option ${o.status === 'Shipped' ? 'selected' : ''}>Shipped</option><option ${o.status === 'Delivered' ? 'selected' : ''}>Delivered</option></select><input class="admin-tracking-courier" data-order-id="${o.id}" value="${o.courier || ''}" placeholder="Courier" style="width:112px;margin-top:6px;padding:5px;font-size:11px;"><input class="admin-tracking-number" data-order-id="${o.id}" value="${o.trackingNumber || ''}" placeholder="Tracking number" style="width:112px;margin-top:4px;padding:5px;font-size:11px;"></td>
         </tr>`).join('') || '<tr><td colspan="6" class="admin-empty">No orders yet. New checkout orders will appear here.</td></tr>';
     }
 
@@ -1322,7 +1451,24 @@ function initAdminPage() {
 
   ordersTable?.addEventListener('change', (event) => {
     const order = state.orders.find(item => item.id === event.target.dataset.orderId);
-    if (order) { order.status = event.target.value; state.saveOrders(); showToast('Order status updated.', 'success'); }
+    if (!order) return;
+    if (event.target.classList.contains('admin-status-select')) {
+      const nextStatus = event.target.value;
+      if (order.status !== nextStatus) {
+        order.status = nextStatus;
+        order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
+        order.statusHistory = order.statusHistory.filter(step => step.status !== nextStatus);
+        order.statusHistory.push({ status: nextStatus, at: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) });
+        if (nextStatus === 'Shipped' && !order.trackingNumber) order.trackingNumber = `AV${Date.now().toString().slice(-10)}`;
+        if (nextStatus === 'Delivered') order.estimatedDelivery = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      }
+    } else if (event.target.classList.contains('admin-tracking-courier')) {
+      order.courier = event.target.value.trim();
+    } else if (event.target.classList.contains('admin-tracking-number')) {
+      order.trackingNumber = event.target.value.trim();
+    }
+    state.saveOrders();
+    showToast('Tracking information updated.', 'success');
   });
 
   productForm?.addEventListener('submit', (event) => {
