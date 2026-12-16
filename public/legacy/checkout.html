@@ -79,19 +79,10 @@
               </label>
             </div>
 
-            <div id="upi-payment-fields" style="margin-bottom: 20px;">
-              <label style="display: block; font-size: 12px; font-weight: 800; text-transform: uppercase; margin-bottom: 4px;">UPI ID</label>
-              <input type="text" id="upi-id" class="form-input" placeholder="name@upi" style="padding: 10px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); width: 100%;">
-            </div>
-
-            <div id="card-payment-fields" style="display: none; margin-bottom: 20px;">
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-                <input type="text" id="card-number" class="form-input" inputmode="numeric" maxlength="19" placeholder="Card number" style="padding: 10px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-sm);">
-                <input type="text" id="card-expiry" class="form-input" maxlength="5" placeholder="MM/YY" style="padding: 10px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-sm);">
-              </div>
-            </div>
-
-            <button type="submit" class="btn btn-yellow btn-block" style="padding: 14px;">PLACE ORDER NOW</button>
+            <p style="font-size: 12px; color: var(--text-muted); margin: 0 0 16px;">Enter UPI or card details only in Razorpay Checkout. This page never collects payment credentials.</p>
+            <p id="checkout-payment-message" role="status" aria-live="polite" style="margin-bottom: 12px; font-weight: 600;"></p>
+            <button id="checkout-check-status" type="button" class="btn btn-outline-purple btn-block" style="display: none; margin-bottom: 12px;" hidden>CHECK PAYMENT STATUS</button>
+            <button id="checkout-pay-button" type="submit" class="btn btn-yellow btn-block" style="padding: 14px;">PAY SECURELY NOW</button>
           </form>
         </div>
 

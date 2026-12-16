@@ -1191,142 +1191,279 @@ function initCartPage() {
   renderCart();
 }
 
-function openRazorpayDemoPayment(amount, method, onSuccess) {
-  const existing = document.getElementById('razorpay-demo-modal');
-  existing?.remove();
-
-  const overlay = document.createElement('div');
-  overlay.id = 'razorpay-demo-modal';
-  overlay.innerHTML = `
-    <div style="position: fixed; inset: 0; z-index: 10000; background: rgba(30, 20, 45, 0.72); display: flex; align-items: center; justify-content: center; padding: 20px;">
-      <div style="width: min(420px, 100%); background: #fff; border-radius: 16px; box-shadow: 0 24px 80px rgba(0,0,0,.35); overflow: hidden;">
-        <div style="background: #1f6fe5; color: #fff; padding: 18px 22px; display: flex; justify-content: space-between; align-items: center;">
-          <strong>Razorpay <span style="opacity:.75; font-size:11px;">TEST MODE</span></strong>
-          <button type="button" id="demo-payment-close" aria-label="Close" style="border:0; background:transparent; color:#fff; font-size:24px; cursor:pointer;">&times;</button>
-        </div>
-        <div style="padding: 24px;">
-          <div style="color: #666; font-size: 12px; text-transform: uppercase; font-weight: 800;">Paying Arpin Vibe</div>
-          <div style="font-size: 30px; font-weight: 900; color: var(--primary-color); margin: 6px 0 18px;">${formatRupee(amount)}</div>
-          <div style="background:#f5f7fb; border-radius:10px; padding:14px; margin-bottom:18px;">
-            <div style="font-size:13px; color:#555;">Payment method</div>
-            <strong style="display:block; margin-top:4px;">${method === 'upi' ? 'UPI' : 'Credit / Debit Card'}</strong>
-          </div>
-          <p style="font-size:12px; color:#777; margin-bottom:16px;">This is a demo checkout. No real money will be charged.</p>
-          <button type="button" id="demo-payment-confirm" class="btn btn-yellow btn-block" style="width:100%; padding:13px;">PAY ${formatRupee(amount)} (TEST)</button>
-        </div>
-      </div>
-    </div>
-  `;
-  document.body.appendChild(overlay);
-
-  document.getElementById('demo-payment-close')?.addEventListener('click', () => overlay.remove());
-  document.getElementById('demo-payment-confirm')?.addEventListener('click', () => {
-    const button = document.getElementById('demo-payment-confirm');
-    button.disabled = true;
-    button.textContent = 'Processing...';
-    setTimeout(() => {
-      overlay.remove();
-      onSuccess();
-    }, 700);
-  });
+async function readCheckoutResponse(response) {
+  const raw = await response.text();
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    throw new Error(`Checkout service returned an invalid response (HTTP ${response.status}). Please try again.`);
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error(`Checkout service returned an invalid response (HTTP ${response.status}). Please try again.`);
+  }
+  if (!response.ok) {
+    throw new Error(typeof payload.error === 'string'
+      ? payload.error
+      : `Checkout request failed (HTTP ${response.status}). Please try again.`);
+  }
+  return payload;
 }
 
 function initCheckoutPage() {
   const summaryBox = document.getElementById('checkout-summary');
-  if (!summaryBox) return;
-
-  const { subtotal, shipping, total } = getCartTotals();
-
-  summaryBox.innerHTML = `
-    <h3 style="font-size: 16px; font-weight: 900; text-transform: uppercase; margin-bottom: 16px;">Bag Items (${getCartItemCount()} items)</h3>
-    <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px;">
-      ${state.cart.map(i => `
-        <div style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
-          <span>${i.title} (${i.size}) x${i.qty}</span>
-          <strong>${formatRupee(i.price * i.qty)}</strong>
-        </div>
-      `).join('')}
-    </div>
-    <div class="summary-row summary-total"><span>Total</span><span style="color: var(--primary-color);">${formatRupee(total)}</span></div>
-  `;
-
   const form = document.getElementById('checkout-form');
-  const upiFields = document.getElementById('upi-payment-fields');
-  const cardFields = document.getElementById('card-payment-fields');
+  if (!summaryBox || !form || form.dataset.paymentInitialized) return;
+  form.dataset.paymentInitialized = 'true';
 
-  form?.querySelectorAll('input[name="payment"]').forEach((radio) => {
-    radio.addEventListener('change', () => {
-      if (upiFields) upiFields.style.display = radio.value === 'upi' && radio.checked ? 'block' : 'none';
-      if (cardFields) cardFields.style.display = radio.value === 'card' && radio.checked ? 'block' : 'none';
-    });
-  });
+  const button = document.getElementById('checkout-pay-button');
+  const message = document.getElementById('checkout-payment-message');
+  const checkStatusButton = document.getElementById('checkout-check-status');
+  if (!button || !message || !checkStatusButton) return;
 
-  const placeOrder = (paymentMethod, paymentStatus, transactionId) => {
-    const inputs = form.querySelectorAll('.form-input');
-    const newOrder = {
-      id: `ARP-${Math.floor(10000 + Math.random() * 90000)}`,
-      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-      total,
-      status: "Processing",
-      courier: "Arpin Express",
-      trackingNumber: `AV${Date.now().toString().slice(-10)}`,
-      estimatedDelivery: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-      statusHistory: [{ status: 'Processing', at: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) }],
-      paymentMethod,
-      paymentStatus,
-      transactionId,
-      shippingAddress: {
-        name: inputs[0]?.value?.trim(),
-        phone: inputs[1]?.value?.trim(),
-        address: inputs[2]?.value?.trim(),
-        city: inputs[3]?.value?.trim(),
-        state: inputs[4]?.value?.trim(),
-        pincode: inputs[5]?.value?.trim()
-      },
-      items: state.cart.map(i => ({ title: i.title, qty: i.qty, price: i.price, size: i.size, image: i.image }))
-    };
+  let paymentInProgress = false;
+  let activeOrder = null;
+  let razorpayScriptPromise = null;
 
-    state.orders.unshift(newOrder);
-    state.saveOrders();
-    state.cart = [];
-    state.saveCart();
-
-    showToast("Order placed successfully! Redirecting to orders...", "success");
-    setTimeout(() => window.location.href = 'orders.html', 1500);
+  const selectedMethod = () => form.querySelector('input[name="payment"]:checked')?.value || 'upi';
+  const setPaymentMessage = (text, type = 'info') => {
+    message.textContent = text;
+    message.style.color = type === 'error' ? 'var(--danger)' : type === 'success' ? 'var(--success)' : 'var(--text-muted)';
   };
-
-  form?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (state.cart.length === 0) return;
-
-    const method = form.querySelector('input[name="payment"]:checked')?.value || 'cod';
-    if (method === 'cod') {
-      placeOrder('COD', 'Pending', 'CASH-ON-DELIVERY');
+  const setStatusCheckVisible = (visible) => {
+    checkStatusButton.hidden = !visible;
+    checkStatusButton.style.display = visible ? 'inline-flex' : 'none';
+  };
+  const setSubmitting = (submitting) => {
+    paymentInProgress = submitting;
+    button.disabled = submitting || state.cart.length === 0;
+    button.textContent = submitting
+      ? 'PROCESSING...'
+      : selectedMethod() === 'cod' ? 'PLACE COD ORDER' : 'PAY SECURELY NOW';
+  };
+  const renderSummary = (items, total) => {
+    summaryBox.innerHTML = `
+      <h3 style="font-size: 16px; font-weight: 900; text-transform: uppercase; margin-bottom: 16px;">Bag Items (${items.reduce((count, item) => count + item.qty, 0)} items)</h3>
+      <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px;">
+        ${items.map(item => `
+          <div style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
+            <span>${item.title} (${item.size}) x${item.qty}</span>
+            <strong>${formatRupee(item.price * item.qty)}</strong>
+          </div>
+        `).join('')}
+      </div>
+      <div class="summary-row summary-total"><span>Total</span><span style="color: var(--primary-color);">${formatRupee(total)}</span></div>
+    `;
+  };
+  const loadRazorpay = () => {
+    if (window.Razorpay) return Promise.resolve();
+    if (razorpayScriptPromise) return razorpayScriptPromise;
+    razorpayScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = resolve;
+      script.onerror = () => {
+        razorpayScriptPromise = null;
+        reject(new Error('Razorpay Checkout could not be loaded. Check your internet connection and try again.'));
+      };
+      document.head.appendChild(script);
+    });
+    return razorpayScriptPromise;
+  };
+  const finishPaidOrder = (payment) => {
+    if (!activeOrder || payment.status !== 'paid') {
+      setPaymentMessage('Payment is still pending confirmation. Your order has not been confirmed yet.');
+      setSubmitting(false);
       return;
     }
 
-    if (method === 'upi') {
-      const upiId = document.getElementById('upi-id')?.value.trim();
-      if (!upiId || !/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(upiId)) {
-        showToast('Enter a valid UPI ID, for example name@upi', 'error');
-        document.getElementById('upi-id')?.focus();
-        return;
-      }
-    }
-
-    if (method === 'card') {
-      const cardNumber = document.getElementById('card-number')?.value.replace(/\s/g, '');
-      const expiry = document.getElementById('card-expiry')?.value.trim();
-      if (!/^\d{16}$/.test(cardNumber || '') || !/^(0[1-9]|1[0-2])\/\d{2}$/.test(expiry || '')) {
-        showToast('Enter test card details: 16-digit number and MM/YY', 'error');
-        return;
-      }
-    }
-
-    openRazorpayDemoPayment(total, method, () => {
-      const transactionId = `rzp_demo_${Date.now().toString().slice(-10)}`;
-      placeOrder(method === 'upi' ? 'UPI' : 'Card', 'Paid', transactionId);
+    const items = payment.items.map(item => ({
+      ...item,
+      image: state.cart.find(cartItem => cartItem.id === item.id && cartItem.size === item.size)?.image || ''
+    }));
+    state.orders.unshift({
+      id: payment.publicOrderId || activeOrder.publicOrderId,
+      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      total: payment.total,
+      status: 'Processing',
+      paymentStatus: 'Paid',
+      paymentMethod: 'Razorpay',
+      transactionId: activeOrder.orderId,
+      items
     });
+    state.saveOrders();
+    state.cart = [];
+    state.saveCart();
+    setPaymentMessage('Payment verified. Redirecting to your orders...', 'success');
+    showToast('Payment successful! Redirecting to orders...', 'success');
+    window.setTimeout(() => { window.location.href = 'orders.html'; }, 1000);
+  };
+
+  renderSummary(state.cart, getCartTotals().total);
+  form.querySelectorAll('input[name="payment"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      setPaymentMessage(input.value === 'cod'
+        ? 'Cash on Delivery is unpaid until delivery and is saved only in this browser.'
+        : '');
+      setSubmitting(false);
+    });
+  });
+  setSubmitting(false);
+  if (state.cart.length === 0) setPaymentMessage('Your bag is empty. Add products before checking out.');
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (paymentInProgress || state.cart.length === 0) return;
+
+    if (selectedMethod() === 'cod') {
+      setSubmitting(true);
+      const { total } = getCartTotals();
+      state.orders.unshift({
+        id: `ARP-COD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+        total,
+        status: 'Processing',
+        paymentStatus: 'COD - Unpaid',
+        paymentMethod: 'Cash on Delivery',
+        items: state.cart.map(item => ({ ...item }))
+      });
+      state.saveOrders();
+      state.cart = [];
+      state.saveCart();
+      setPaymentMessage('COD order saved in this browser. Payment is due on delivery.', 'success');
+      showToast('COD order saved. Payment is due on delivery.', 'success');
+      window.setTimeout(() => { window.location.href = 'orders.html'; }, 1000);
+      return;
+    }
+
+    setSubmitting(true);
+    setPaymentMessage('Preparing your secure payment...');
+    try {
+      const fields = form.querySelectorAll('.form-input');
+      if (!activeOrder) {
+        const response = await fetch('/api/payments/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: state.cart.map(item => ({ id: item.id, qty: item.qty, size: item.size })),
+            shipping: {
+              name: fields[0].value.trim(),
+              phone: fields[1].value.trim(),
+              street: fields[2].value.trim(),
+              city: fields[3].value.trim(),
+              state: fields[4].value.trim(),
+              pincode: fields[5].value.trim()
+            }
+          })
+        });
+        const order = await readCheckoutResponse(response);
+        if (typeof order.orderId !== 'string' || typeof order.keyId !== 'string' ||
+            typeof order.checkoutToken !== 'string' || !Array.isArray(order.items) ||
+            !Number.isFinite(order.total) || !Number.isFinite(order.amount)) {
+          throw new Error('Checkout service returned incomplete order details. Please try again.');
+        }
+        activeOrder = order;
+      }
+
+      renderSummary(activeOrder.items, activeOrder.total);
+      await loadRazorpay();
+      setStatusCheckVisible(false);
+
+      const methodLabels = { upi: 'UPI', card: 'Cards' };
+      const method = selectedMethod();
+      const options = {
+        key: activeOrder.keyId,
+        amount: activeOrder.amount,
+        currency: 'INR',
+        name: 'Arpin Vibe',
+        description: 'Order payment',
+        order_id: activeOrder.orderId,
+        prefill: { name: fields[0].value.trim(), contact: fields[1].value.trim() },
+        theme: { color: '#24133f' },
+        config: {
+          display: {
+            blocks: {
+              selected_method: {
+                name: `Pay via ${methodLabels[method]}`,
+                instruments: [{ method }]
+              }
+            },
+            sequence: ['block.selected_method'],
+            preferences: { show_default_blocks: false }
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setPaymentMessage('Payment cancelled. Your bag is unchanged and no order has been confirmed.');
+            setStatusCheckVisible(true);
+            setSubmitting(false);
+          }
+        },
+        handler: async (result) => {
+          setPaymentMessage('Verifying your payment securely...');
+          try {
+            const verificationResponse = await fetch('/api/payments/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                orderId: result.razorpay_order_id,
+                paymentId: result.razorpay_payment_id,
+                signature: result.razorpay_signature,
+                checkoutToken: activeOrder.checkoutToken
+              })
+            });
+            const verification = await readCheckoutResponse(verificationResponse);
+            if (verification.status === 'paid') {
+              finishPaidOrder(verification);
+            } else if (verification.status === 'pending') {
+              setPaymentMessage('Payment is pending confirmation. Your order has not been confirmed yet.');
+              setStatusCheckVisible(true);
+              setSubmitting(false);
+            } else {
+              throw new Error('Payment could not be verified. Your bag has not been cleared.');
+            }
+          } catch (error) {
+            setPaymentMessage(error.message || 'Payment verification failed. Your bag has not been cleared.', 'error');
+            showToast('Payment verification failed. Please contact support before retrying.', 'error');
+            setStatusCheckVisible(true);
+            setSubmitting(false);
+          }
+        }
+      };
+      const checkout = new window.Razorpay(options);
+      checkout.on('payment.failed', (failure) => {
+        setPaymentMessage(`${failure.error?.description || 'Payment was not completed.'} Your bag is unchanged.`, 'error');
+        setStatusCheckVisible(true);
+        setSubmitting(false);
+      });
+      checkout.open();
+    } catch (error) {
+      setPaymentMessage(error.message || 'Unable to start payment. Please try again.', 'error');
+      setSubmitting(false);
+    }
+  });
+
+  checkStatusButton.addEventListener('click', async () => {
+    if (!activeOrder) return;
+    checkStatusButton.disabled = true;
+    setPaymentMessage('Checking payment status with Razorpay...');
+    try {
+      const response = await fetch(`/api/payments/orders/${encodeURIComponent(activeOrder.orderId)}/status`, {
+        headers: { 'X-Checkout-Token': activeOrder.checkoutToken }
+      });
+      const status = await readCheckoutResponse(response);
+      if (status.status === 'paid') {
+        finishPaidOrder(status);
+      } else {
+        setPaymentMessage(status.status === 'failed'
+          ? 'Razorpay reports that payment failed. Your bag is unchanged.'
+          : 'Razorpay has not confirmed payment yet. You can check again shortly.');
+      }
+    } catch (error) {
+      setPaymentMessage(error.message || 'Unable to retrieve payment status. Please try again.', 'error');
+    } finally {
+      checkStatusButton.disabled = false;
+    }
   });
 }
 
